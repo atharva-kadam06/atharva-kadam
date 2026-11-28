@@ -30,6 +30,7 @@ checks = {
     "S06 clock behind GPS (correct)":            has("S06", "clock offset from GPS", "correct"),
     "S06 clock also seen via sun position":      has("S06", "sun position", "correct"),
     "S06 no night-sun / spike knock-on noise":   count(station_id="S06", issue="night|clear-sky|daytime|isolated|vs network") == 0,
+    "S06 restart reported once (no jump/gap twins)": not has("S06", "backwards") and not has("S06", "data gap"),
     "S07 replayed day = identical dup (correct)": has("S07", "identical duplicate", "correct"),
     "S07 no week-long backward-jump exclude":    not has("S07", "backwards"),
     "S05 humidity pinned = exactly one row":     count(station_id="S05", channel="rh_pct") == 1 and has("S05", "pinned", "exclude"),

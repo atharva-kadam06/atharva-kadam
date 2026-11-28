@@ -83,6 +83,9 @@ for sid, lat, lon, elev in stations:
         t = pd.to_datetime(d["timestamp_utc"])
         t.iloc[1500:] = t.iloc[1500:] + shift
         d["timestamp_utc"] = t.dt.strftime("%Y-%m-%d %H:%M:%S")
+        for d0 in (14, 15, 18):                                          # station-specific cloud, post-fault
+            s0 = 144 * d0 + 60
+            d.loc[s0:s0 + 50, "ghi_wm2"] *= 0.4
         gps_shift.iloc[1500:] = -6 * 3600
     d.to_csv(out / "data" / f"{sid}.csv", index=False)
 
