@@ -48,6 +48,11 @@ HARD_LIMITS = {
     "rain_mm": (0.0, 100.0),  # per logger interval
 }
 # Cross-station thresholds: (sustained offset floor, isolated spike floor)
+# Largest offset (same units as channel) we are willing to recommend "subtract this" for.
+# Anything bigger is a sensor fault, not a calibration shift, so it is excluded instead.
+CORRECT_MAX = {"temp_c": 6.0, "rh_pct": 10.0, "pressure_hpa": 10.0}
+CLOCK_ISSUES = ("logger clock offset from GPS", "logger clock drifting vs GPS", "logger clock drift",
+                "clock inconsistent with sun position")
 CROSS = {
     "temp_c": (2.0, 6.0),
     "rh_pct": (8.0, 25.0),
@@ -124,7 +129,7 @@ def haversine_km(lat1, lon1, lat2, lon2):
 # --------------------------------------------------------------------------- solar geometry (NOAA)
 def solar_terms(index: pd.DatetimeIndex):
     """Return (equation_of_time_min, declination_rad) for UTC timestamps."""
-    doy = index.dayofyear.values
+    doy = index.day_of_year.values
     hour = index.hour.values + index.minute.values / 60.0
     g = 2 * np.pi / 365.0 * (doy - 1 + (hour - 12) / 24.0)
     eqt = 229.18 * (0.000075 + 0.001868 * np.cos(g) - 0.032077 * np.sin(g)
@@ -254,12 +259,10 @@ def load_station(path: Path, meta: dict, flags: Flags):
                           f"{n} sample(s) equal a placeholder code such as -999/9999, not a measurement.")
             df.loc[m, c] = np.nan
 
-    # --- backward clock jumps (file order)
-    d = ts.diff().dt.total_seconds().values
-    for i in np.flatnonzero(d < 0):
-        flags.add(sid, "all", ts.iloc[i], ts.iloc[i - 1], "clock jumped backwards", "exclude",
-                  f"Timestamp goes back {abs(d[i]) / 60:.0f} min in file order; the overlapped span "
-                  f"is ambiguous (repeated or shifted clock).")
+    # --- backward clock jumps (file order); reported after duplicates are classified
+    ts_file = ts.reset_index(drop=True)
+    d = ts_file.diff().dt.total_seconds().values
+    same, conflict = set(), set()
 
     # --- duplicates
     df["_ts"] = ts.values
@@ -277,6 +280,20 @@ def load_station(path: Path, meta: dict, flags: Flags):
                 flags.add(sid, "all", a, b, tag, action, f"{n} duplicated timestamp(s): {txt}")
         for t in conflict:  # drop ambiguous rows entirely
             df = df[df["_ts"] != t]
+    # a backward jump whose re-played block is only identical duplicates is already covered
+    # by the duplicate flag, so do not also exclude the whole stretch in between
+    tsv = ts_file.values
+    for i in np.flatnonzero(d < 0):
+        prev = tsv[i - 1]
+        j = i
+        while j < len(tsv) and tsv[j] <= prev:
+            j += 1
+        block = set(pd.DatetimeIndex(tsv[i:j]))
+        if block and block <= same and not (block & conflict):
+            continue
+        flags.add(sid, "all", ts_file.iloc[i], ts_file.iloc[i - 1], "clock jumped backwards", "exclude",
+                  f"Timestamp goes back {abs(d[i]) / 60:.0f} min in file order; the overlapped span "
+                  f"is ambiguous (repeated or shifted clock).")
     df = df.drop_duplicates(subset="_ts", keep="first").sort_values("_ts")
     ts = pd.DatetimeIndex(df["_ts"])
 
@@ -343,8 +360,21 @@ def check_ranges(sd: StationData, flags: Flags):
                                              f"outside plausible {lo:g} to {hi:g}.")
     # humidity
     v = r["rh_pct"].values
-    flag_mask(flags, sd, "rh_pct", (v > 100) & (v <= 105), "rh slightly above 100%", "correct",
-              lambda s, n: f"{n} sample(s) up to {s.max():.1f}%; sensor over-read, clip to 100.", blank=False)
+    per_h = 3600.0 / sd.iv
+    over = (v > 100) & (v <= 105)
+    col = sd.clean.columns.get_loc("rh_pct")
+    for i0, i1 in bool_runs(over, max_gap=int(3 * per_h)):
+        hrs = (i1 - i0 + 1) / per_h
+        n = int(over[i0:i1 + 1].sum())
+        top = float(np.nanmax(v[i0:i1 + 1]))
+        if hrs >= 3:  # an over-read does not last hours; a pinned/saturated sensor does
+            flags.add(sd.sid, "rh_pct", sd.t(i0), sd.t(i1), "humidity pinned above 100%", "exclude",
+                      f"{n} readings above 100% (max {top:.1f}) across {hrs:.0f} h; sensor saturated or wet, "
+                      f"values in between are not trustworthy either.")
+            sd.clean.iloc[i0:i1 + 1, col] = np.nan
+        else:
+            flags.add(sd.sid, "rh_pct", sd.t(i0), sd.t(i1), "rh slightly above 100%", "correct",
+                      f"{n} sample(s) up to {top:.1f}%; sensor over-read, clip to 100.")
     flag_mask(flags, sd, "rh_pct", (v > 105) | (v < 0), "rh outside 0-100%", "exclude",
               lambda s, n: f"{n} sample(s), range {s.min():.1f} to {s.max():.1f}%.")
     # negative rain
@@ -405,7 +435,6 @@ def check_flatlines(sd: StationData, flags: Flags, others):
         ("wind_kmh", wind > 0, 3, "wind speed flatlined"),
         ("wind_kmh", wind == 0, 24, "wind speed stuck at zero"),
         ("wind_dir_deg", wind > 0, 3, "wind direction flatlined"),
-        ("rain_mm", r["rain_mm"].values > 0, 1, "rain gauge repeating same non-zero value"),
     ]
     if sd.cosz is not None:
         specs.append(("ghi_wm2", sd.cosz > 0.15, 1, "daytime sunlight flatlined"))
@@ -452,17 +481,17 @@ def check_rain(stations: dict, flags: Flags):
         for i0, i1 in bool_runs(np.nan_to_num(burst).astype(bool), max_gap=win):
             a, b = sd.t(i0), sd.t(i1)
             w0, w1 = a - pd.Timedelta(hours=2), b + pd.Timedelta(hours=1)
-            seen = sum(1 for o in others if (o.raw["rain_mm"].loc[w0:w1] > 0).any())
+            seen = sum(1 for o in others if o.raw["rain_mm"].loc[w0:w1].sum() >= 1.0)
             peak, tot = np.nanmax(per[i0:i1 + 1]), np.nansum(per[i0:i1 + 1])
             hard = peak > HARD_LIMITS["rain_mm"][1]
             if seen >= 1 and not hard:
                 flags.add(sd.sid, "rain_mm", a, b, "extreme rain burst, corroborated", "keep",
                           f"peak {peak:.1f} mm/interval, {tot:.0f} mm total; {seen} other station(s) "
-                          f"also recorded rain in the window.")
+                          f"also recorded at least 1 mm in the window.")
             else:
                 flags.add(sd.sid, "rain_mm", a, b, "implausible rain burst", "exclude",
                           f"peak {peak:.1f} mm/interval, {tot:.0f} mm in the burst; "
-                          f"{'above physical limit' if hard else 'no other station saw rain'} "
+                          f"{'above physical limit' if hard else 'no other station recorded 1 mm or more'} "
                           f"(possible tipping-bucket fault or knock).")
                 m = np.zeros(len(per), bool)
                 m[i0:i1 + 1] = True
@@ -495,10 +524,14 @@ def check_cross_station(stations: dict, flags: Flags):
         wide = _wide(stations, ch)
         if wide.shape[1] < 4:
             continue
+        wide = wide - wide.median()  # remove each station's own constant level (elevation etc.)
+        min_ref = max(3, math.ceil(0.6 * (wide.shape[1] - 1)))
         for sid in wide.columns:
             iv = stations[sid].iv
             per_h = 3600.0 / iv
-            r = wide[sid] - wide.drop(columns=sid).median(axis=1)
+            others = wide.drop(columns=sid)
+            ref = others.median(axis=1).where(others.notna().sum(axis=1) >= min_ref)
+            r = wide[sid] - ref
             if r.notna().sum() < 24 * per_h:
                 continue
             base = float(r.median())
@@ -525,15 +558,17 @@ def check_cross_station(stations: dict, flags: Flags):
                          "rh_pct": "humidity", "pressure_hpa": "pressure"}[ch]
                 col = "ghi_wm2" if ch == "ghi_ratio" else ch
                 hrs = (hi - lo + 1) / per_h
-                if ch != "ghi_ratio" and spread < thr:
+                if ch != "ghi_ratio" and spread < thr and abs(off) <= CORRECT_MAX[ch]:
                     flags.add(sid, col, r.index[lo], r.index[hi], f"{label} offset vs network", "correct",
                               f"reads {off:+.2f} vs median of other stations for {hrs:.0f} h with steady "
                               f"spread; subtract {off:.2f} (check against a reference before trusting).")
                 else:
+                    why = ("too large to be a calibration shift" if ch != "ghi_ratio" and spread < thr
+                           else "not a constant offset")
                     flags.add(sid, col, r.index[lo], r.index[hi], f"{label} drifting/offset vs network",
                               "exclude",
-                              f"deviates {off:+.2f} from other stations for {hrs:.0f} h and is not a "
-                              f"constant offset; cannot be corrected safely.")
+                              f"deviates {off:+.2f} from other stations for {hrs:.0f} h and is {why}; "
+                              f"cannot be corrected safely.")
                     stations[sid].clean.loc[r.index[lo]:r.index[hi], col] = np.nan
 
             # isolated spikes
@@ -560,40 +595,59 @@ def check_cross_station(stations: dict, flags: Flags):
 
 
 def check_solar_timing(stations: dict, flags: Flags):
-    """Clock check without GPS: centroid of daily sunlight vs computed solar noon."""
-    for sd in stations.values():
+    """Clock check without GPS: centroid of the daily sunlight curve vs computed solar noon.
+    Days are SOLAR days (UTC shifted by longitude), so stations far west/east of Greenwich,
+    whose sunlit hours straddle UTC midnight, are not cut in half. Each station is compared
+    with the network median that day so weather shared by all stations cancels out."""
+    offs, spans = {}, {}
+    for sid, sd in stations.items():
         if not sd.has_pos or sd.cosz is None:
             continue
-        g = sd.clean["ghi_wm2"]
-        day_idx = g.index.normalize()
-        rows = []
-        for day, gd in g.groupby(day_idx):
-            m = (sd.cosz[(day_idx == day)] > 0.05)
-            if m.sum() < 0.6 * (86400 / sd.iv) * 0.3 or gd.isna().mean() > 0.2:
-                continue
-            clear = sd.clear[(day_idx == day)]
-            ratio = np.nansum(gd.values) / max(np.nansum(clear), 1e-6)
-            if ratio < 0.6:  # cloudy day: centroid is biased
-                continue
-            gg = np.nan_to_num(gd.values)
-            minutes = gd.index.hour.values * 60 + gd.index.minute.values
-            cen = float((minutes * gg).sum() / gg.sum())
-            rows.append((day, cen - solar_noon_utc_minutes(day, sd.meta["lon"])))
-        if len(rows) < 3:
+        g = sd.raw["ghi_wm2"].clip(lower=0)  # raw: the night-sunlight rule blanks shifted-clock data
+        shifted = g.index + pd.Timedelta(minutes=4.0 * sd.meta["lon"])
+        dd = pd.DataFrame({"g": g.values, "cz": sd.cosz, "clr": sd.clear,
+                           "sm": shifted.hour * 60 + shifted.minute,
+                           "day": shifted.normalize(), "t": g.index})
+        if dd.empty:
             continue
-        s = pd.Series(dict(rows))
+        full = dd.groupby("day").size().median()
+        rows, sp = {}, {}
+        for day, grp in dd.groupby("day"):
+            if len(grp) < 0.9 * full or grp.g.isna().mean() > 0.1:
+                continue  # partial day at the edge of the data, or too many holes
+            if np.nansum(grp.g) / max(np.nansum(grp.clr), 1e-6) < 0.6:
+                continue  # cloudy day: centroid is biased
+            gg = grp.g.fillna(0).values
+            cen = float((grp.sm.values * gg).sum() / gg.sum())
+            eqt, _ = solar_terms(pd.DatetimeIndex([day + pd.Timedelta(hours=12)]))
+            rows[day] = cen - (720.0 - float(eqt[0]))
+            sp[day] = (grp.t.min(), grp.t.max())
+        if len(rows) >= 3:
+            offs[sid], spans[sid] = pd.Series(rows), sp
+    if not offs:
+        return
+    wide = pd.DataFrame(offs)
+    resid = wide.copy()
+    if wide.shape[1] >= 4:  # only compare with the network when there is one
+        n_ref = wide.notna().sum(axis=1)
+        med = wide.median(axis=1)
+        resid = wide.sub(med, axis=0)
+        resid.loc[n_ref < 4] = wide.loc[n_ref < 4]
+    for sid in resid.columns:
+        s = resid[sid].dropna()
         bad = (s.abs() > 30).values
-        days = s.index
-        for i0, i1 in bool_runs(bad, max_gap=0, min_len=2):
+        # Without a network to compare against, weather bias looks like a clock error, so ask for
+        # more days there. A real clock shift is also constant from day to day (cloud bias is not).
+        for i0, i1 in bool_runs(bad, max_gap=0, min_len=2 if wide.shape[1] >= 4 else 3):
             seg = s.iloc[i0:i1 + 1]
-            if seg.groupby(np.sign(seg)).ngroups > 1:
+            if np.sign(seg).nunique() > 1 or (seg.max() - seg.min()) > 30:
                 continue
             off = float(seg.median())
-            flags.add(sd.sid, "all", days[i0], days[i1] + pd.Timedelta(hours=23, minutes=50),
+            flags.add(sid, "all", spans[sid][s.index[i0]][0], spans[sid][s.index[i1]][1],
                       "clock inconsistent with sun position", "correct",
-                      f"on clear days the sunlight peak is {off:+.0f} min from computed solar noon "
-                      f"({len(seg)} days); timestamps look shifted by about {-off:.0f} min "
-                      f"({-off / 60:.1f} h).")
+                      f"on clear days the sunlight peak sits {off:+.0f} min from where computed solar "
+                      f"noon and the other stations put it ({len(seg)} days); timestamps look shifted "
+                      f"by about {-off:.0f} min ({-off / 60:.1f} h).")
 
 
 # --------------------------------------------------------------------------- GPS
@@ -685,10 +739,12 @@ def check_gps(pack: Path, sid: str, meta: dict, flags: Flags, interval_s: int):
             hours = med / 3600
             tz = f" (about {hours:+.1f} h: timezone/DST-like)" if abs(hours - round(hours * 2) / 2) < 0.05 else ""
             if sd_ < 60:
+                how = "ahead of" if med > 0 else "behind"
+                fix = f"subtract {med:.0f} s from" if med > 0 else f"add {-med:.0f} s to"
                 flags.add(sid, "all", rm["logger"].iloc[i0], rm["logger"].iloc[i1],
                           "logger clock offset from GPS", "correct",
-                          f"logger is {med:+.0f} s ahead of GPS UTC{tz} over {len(seg)} fixes; "
-                          f"subtract {med:.0f} s from timestamps.")
+                          f"logger is {abs(med):.0f} s {how} GPS UTC{tz} over {len(seg)} fixes; "
+                          f"{fix} timestamps (about {abs(hours):.1f} h).")
             else:
                 flags.add(sid, "all", rm["logger"].iloc[i0], rm["logger"].iloc[i1],
                           "logger clock drifting vs GPS", "exclude",
@@ -764,6 +820,59 @@ def annotate(flags_df: pd.DataFrame, log, known_ids):
     return flags_df
 
 
+# --------------------------------------------------------------------------- post-processing
+def postprocess(df: pd.DataFrame, n_stations: int) -> pd.DataFrame:
+    """Remove flags that are consequences of another flag or of the checker's own limits."""
+    if df.empty:
+        return df
+    df = df.reset_index(drop=True).copy()
+    s, e = pd.to_datetime(df.start_utc), pd.to_datetime(df.end_utc)
+    drop = np.zeros(len(df), bool)
+    hour, half = pd.Timedelta(hours=1), pd.Timedelta(minutes=30)
+
+    # 1. sunlight "above clear-sky" shown by most stations at once = model limit, not sensor faults
+    m = (df.issue == "sunlight above clear-sky maximum").values
+    need = max(2, math.ceil(0.5 * (n_stations - 1)))
+    for i in np.flatnonzero(m):
+        hit = m & (df.station_id.values != df.station_id.iloc[i]) & \
+              (s.values <= (e.iloc[i] + half).to_datetime64()) & (e.values >= (s.iloc[i] - half).to_datetime64())
+        if df.station_id[hit].nunique() >= need:
+            drop[i] = True
+    if drop.any():
+        warn(f"dropped {int(drop.sum())} network-wide 'sunlight above clear-sky' flags "
+             f"(most stations at once: clear-sky model limit, not a sensor fault)")
+
+    # 2. flags that only exist because the logger clock is wrong
+    clock = (df.channel == "all") & df.issue.isin(CLOCK_ISSUES)
+    dependent = (df.channel == "ghi_wm2") | df.issue.str.contains("vs network|isolated", regex=True)
+    for i in np.flatnonzero(clock.values):
+        inside = (df.station_id == df.station_id.iloc[i]) & ~clock & dependent & \
+                 (s >= s.iloc[i]) & (e <= e.iloc[i]) & ~drop
+        n = int(inside.sum())
+        if n:
+            drop |= inside.values
+            df.loc[i, "note"] += (f" {n} sunlight/cross-station flag(s) inside this span were removed "
+                                  f"because they follow from the shifted clock.")
+
+    # 3. artefacts next to / inside a stronger flag on the same channel
+    strong = df.action.isin(["exclude", "correct"]).values & ~df.issue.str.contains("isolated").values
+    for i in range(len(df)):
+        if drop[i]:
+            continue
+        same = (df.station_id == df.station_id.iloc[i]) & (df.channel == df.channel.iloc[i]) & strong & ~drop
+        same.iloc[i] = False
+        if "isolated" in df.issue.iloc[i]:  # edge spike next to a longer episode
+            near = same & (s <= e.iloc[i] + hour) & (e >= s.iloc[i] - hour)
+            drop[i] = bool(near.any())
+        elif "vs network" in df.issue.iloc[i]:  # network offset already covered by an exclusion
+            dur = max((e.iloc[i] - s.iloc[i]).total_seconds(), 1.0)
+            ov = (np.minimum(e.values, e.iloc[i].to_datetime64()) -
+                  np.maximum(s.values, s.iloc[i].to_datetime64())) / np.timedelta64(1, "s")
+            drop[i] = bool((same.values & (ov / dur >= 0.7) &
+                            ~df.issue.str.contains("vs network").values).any())
+    return df.loc[~drop].reset_index(drop=True)
+
+
 # --------------------------------------------------------------------------- main
 def run(pack: Path) -> pd.DataFrame:
     flags = Flags()
@@ -797,7 +906,8 @@ def run(pack: Path) -> pd.DataFrame:
             fn(stations, flags)
         except Exception as ex:
             warn(f"{name} check failed ({ex!r})")
-    out = annotate(flags.frame(), load_log(pack), set(stations) | set(meta))
+    out = postprocess(flags.frame(), len(stations))
+    out = annotate(out, load_log(pack), set(stations) | set(meta))
     return out
 
 
@@ -810,8 +920,16 @@ def main(argv=None):
     if not pack.is_dir():
         raise SystemExit(f"{pack} is not a folder")
     df = run(pack)
-    df.to_csv(args.out, index=False, columns=FLAG_COLS)
-    warn(f"wrote {len(df)} flags to {args.out}")
+    out_path = Path(args.out)
+    try:
+        df.to_csv(out_path, index=False, columns=FLAG_COLS)
+    except PermissionError:
+        # Windows locks a file that is open in Excel / a VS Code preview. Don't lose the run.
+        out_path = out_path.with_name(out_path.stem + "_new" + out_path.suffix)
+        df.to_csv(out_path, index=False, columns=FLAG_COLS)
+        warn(f"{args.out} is locked (open in Excel/another program?). Wrote {out_path} instead; "
+             f"close the other program and rename it.")
+    warn(f"wrote {len(df)} flags to {out_path}")
     if len(df):
         warn("\n" + df.groupby(["issue", "action"]).size().to_string())
 
