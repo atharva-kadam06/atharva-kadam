@@ -640,9 +640,9 @@ def check_solar_timing(stations: dict, flags: Flags):
         # more days there. A real clock shift is also constant from day to day (cloud bias is not).
         for i0, i1 in bool_runs(bad, max_gap=0, min_len=2 if wide.shape[1] >= 4 else 3):
             seg = s.iloc[i0:i1 + 1]
-            if np.sign(seg).nunique() > 1 or (seg.max() - seg.min()) > 30:
-                continue
             off = float(seg.median())
+            if np.sign(seg).nunique() > 1 or (seg.max() - seg.min()) > max(30.0, 0.5 * abs(off)):
+                continue
             flags.add(sid, "all", spans[sid][s.index[i0]][0], spans[sid][s.index[i1]][1],
                       "clock inconsistent with sun position", "correct",
                       f"on clear days the sunlight peak sits {off:+.0f} min from where computed solar "
@@ -870,6 +870,15 @@ def postprocess(df: pd.DataFrame, n_stations: int) -> pd.DataFrame:
                   np.maximum(s.values, s.iloc[i].to_datetime64())) / np.timedelta64(1, "s")
             drop[i] = bool((same.values & (ov / dur >= 0.7) &
                             ~df.issue.str.contains("vs network").values).any())
+    # 4. a logger reboot shows up as backward jump + gap + conflicting duplicates over the same span:
+    #    keep the duplicates row, mention the others in its note
+    for i in np.flatnonzero((df.issue == "conflicting duplicate timestamps").values & ~drop):
+        twin = ((df.station_id == df.station_id.iloc[i]) & (df.start_utc == df.start_utc.iloc[i]) &
+                (df.end_utc == df.end_utc.iloc[i]) & df.issue.isin(["clock jumped backwards", "data gap"]) & ~drop)
+        if twin.any():
+            names = " and ".join(sorted(set(df.issue[twin])))
+            df.loc[i, "note"] += f" The same span also shows: {names} (one logger restart, reported once)."
+            drop |= twin.values
     return df.loc[~drop].reset_index(drop=True)
 
 
