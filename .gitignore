@@ -1,0 +1,25 @@
+
+# Virtual environment
+.venv/
+
+# Assignment data - NEVER upload
+data/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Environment variables and secrets
+.env
+.env.*
+
+# Testing and temporary files
+.pytest_cache/
+.ipynb_checkpoints/
+*.log
+*.tmp
+
+# Operating system files
+.DS_Store
+Thumbs.db
