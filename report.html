@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weather Station Network Health Report</title>
+<style>
+:root{
+  --ink:#1d2a33; --muted:#53626c; --line:#c9d3d9; --paper:#ffffff; --tint:#f1f5f7;
+  --blue:#1f5f8b;
+  --ex:#a4262c; --ex-bg:#fbeaea;
+  --co:#8a5a00; --co-bg:#fff3d6;
+  --ke:#2e6b3a; --ke-bg:#e6f3e9;
+  --serif:Georgia,"Times New Roman",serif;
+  --sans:"Segoe UI",Arial,Helvetica,sans-serif;
+}
+@page{size:A4;margin:9mm}
+*{box-sizing:border-box}
+html{background:#e9eef1}
+body{margin:0 auto;max-width:190mm;background:var(--paper);color:var(--ink);font:8.6pt/1.38 var(--serif);padding:0}
+@media screen{body{padding:9mm;margin:10px auto}}
+@media print{html{background:#fff}body{padding:0}}
+h1{font:700 19pt/1.1 var(--serif);margin:0;letter-spacing:-.01em}
+h2{font:700 10pt/1.2 var(--sans);color:var(--blue);margin:0 0 3px;padding-bottom:2px;border-bottom:1.5px solid var(--blue)}
+h3{font:700 8.6pt/1.25 var(--sans);margin:0 0 1px}
+p{margin:0 0 3px}
+.head{display:flex;justify-content:space-between;align-items:flex-end;gap:10px;border-bottom:3px solid var(--ink);padding-bottom:5px;margin-bottom:6px}
+.meta{font:7.6pt/1.3 var(--sans);color:var(--muted);text-align:right}
+section{margin-bottom:6px}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-bottom:6px}
+.card{border:1px solid var(--line);border-top:4px solid var(--ink);padding:3px 6px;font:7.6pt/1.25 var(--sans);background:var(--tint)}
+.card b{display:block;font:700 15pt/1.05 var(--serif)}
+.card.ex{border-top-color:var(--ex)}.card.co{border-top-color:var(--co)}.card.ke{border-top-color:var(--ke)}
+.pill{display:inline-block;font:700 7pt/1 var(--sans);padding:2px 5px;border-radius:2px;white-space:nowrap}
+.pill.ex{background:var(--ex);color:#fff}
+.pill.co{background:var(--co-bg);color:var(--co);border:1.5px solid var(--co)}
+.pill.ke{background:var(--ke-bg);color:var(--ke);border:1.5px dashed var(--ke)}
+table{width:100%;border-collapse:collapse;font:7.7pt/1.28 var(--sans)}
+th{text-align:left;background:var(--ink);color:#fff;padding:2px 4px;font-weight:600}
+td{padding:2px 4px;border-bottom:1px solid var(--line);vertical-align:top}
+td.id{font-weight:700;white-space:nowrap}
+td.sq{white-space:nowrap;width:62px}
+.u{display:inline-block;width:8px;height:8px;margin-right:2px;vertical-align:-1px}
+.u.ex{background:var(--ex)}
+.u.co{background:var(--co-bg);border:1.5px solid var(--co)}
+.u.none{width:auto;height:auto;color:var(--muted);font-size:7pt}
+.legend{font:7.2pt/1.3 var(--sans);color:var(--muted);margin-top:2px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px}
+.find{border-left:3px solid var(--blue);padding:0 0 0 6px;font-size:8.2pt;line-height:1.33}
+.find .k{font:700 7.4pt var(--sans);color:var(--ink)}
+.find .u2{color:var(--muted)}
+.rel{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.box{border:1px solid var(--line);padding:3px 6px;margin-bottom:3px;font-size:8.2pt;line-height:1.32}
+.box.ex{border-left:4px solid var(--ex)}.box.co{border-left:4px solid var(--co)}.box.ke{border-left:4px dashed var(--ke)}
+.tech{background:var(--tint);border:1px solid var(--line);padding:4px 7px;font-size:8.2pt;line-height:1.33}
+.tech ol{margin:2px 0 3px;padding-left:15px}
+.tech li{margin-bottom:1px}
+.foot{font:7pt/1.3 var(--sans);color:var(--muted);border-top:1px solid var(--line);padding-top:3px;margin-top:4px}
+</style>
+</head>
+<body>
+
+<header class="head">
+  <div>
+    <h1>Weather Station Network Health Report</h1>
+    <div class="meta" style="text-align:left;margin-top:2px">For the network coordinator: which data to trust, and where to send the technician</div>
+  </div>
+  <div class="meta">8 stations (S01–S08)<br>Readings from 1 Mar to 11 Apr 2025<br>Source: automated checks, <i>flags.csv</i></div>
+</header>
+
+<section>
+  <h2>Summary</h2>
+  <p>Most of the network’s data looks usable. Seven of the eight stations have at least one flag, and S04 has none. Most flags are short, single-station blips. Four stations have bigger problems: <b>S03</b> (temperature sensor), <b>S05</b> (humidity above 100%), <b>S06</b> (clock set about 6 hours wrong after a restart) and <b>S08</b> (a day and a half missing, plus one day repeated). Of 18 flags, 14 say “leave this data out” and 4 say a fix may be possible. <b>No fixes have been applied yet</b>, and nobody has visited any station.</p>
+</section>
+
+<div class="cards">
+  <div class="card"><b>18</b>flags in total across 7 stations</div>
+  <div class="card ex"><b>14</b>exclude: leave out of the summary</div>
+  <div class="card co"><b>4</b>correct: a fix looks possible, not yet applied</div>
+  <div class="card ke"><b>0</b>keep: odd-looking but real</div>
+</div>
+
+<section>
+  <h2>Station overview</h2>
+  <table>
+    <tr><th>Station</th><th>Flags</th><th>What the checker found</th></tr>
+    <tr><td class="id">S01</td><td class="sq"><i class="u ex"></i></td><td>One 40-minute humidity spike (26 Mar), far from what neighbours showed.</td></tr>
+    <tr><td class="id">S02</td><td class="sq"><i class="u ex"></i></td><td>Humidity about 19.5 points higher than other stations for 18 hours (8–9 Mar). Cause unclear.</td></tr>
+    <tr><td class="id">S03</td><td class="sq"><i class="u ex"></i><i class="u ex"></i><i class="u ex"></i><i class="u ex"></i><i class="u ex"></i></td><td>Temperature only: stuck at 6.5 °C for 80 hours, two readings of exactly 85.0 °C, two sudden single-reading drops.</td></tr>
+    <tr><td class="id">S04</td><td class="sq"><i class="u none">none</i></td><td>Nothing flagged. This is not proof that every sensor is perfect.</td></tr>
+    <tr><td class="id">S05</td><td class="sq"><i class="u ex"></i><i class="u co"></i></td><td>Humidity above 100% for 84 hours (7–11 Mar). GPS position differs from the station list by 20.5 km.</td></tr>
+    <tr><td class="id">S06</td><td class="sq"><i class="u ex"></i><i class="u ex"></i><i class="u co"></i><i class="u co"></i></td><td>Restart on 24 Mar with repeated timestamps; logger clock about 6 hours behind afterwards; one short humidity spike.</td></tr>
+    <tr><td class="id">S07</td><td class="sq"><i class="u ex"></i></td><td>One humidity reading about 26 points off (2 Apr).</td></tr>
+    <tr><td class="id">S08</td><td class="sq"><i class="u ex"></i><i class="u ex"></i><i class="u ex"></i><i class="u co"></i></td><td>35.7 hours of data missing (16–18 Mar); whole day 5 Apr appears twice; two humidity spikes.</td></tr>
+  </table>
+  <div class="legend"><i class="u ex"></i> exclude &nbsp; <i class="u co"></i> correct &nbsp; one square = one flag</div>
+</section>
+
+<section>
+  <h2>Key findings</h2>
+  <div class="grid2">
+    <div class="find"><h3>S03: temperature sensor</h3>
+      <span class="k">Seen:</span> all five S03 flags are temperature; none are other channels. The reading sat at 6.5 °C for 80 hours (18–21 Mar), showed exactly 85.0 °C on 12 Mar and 8 Apr, and twice dropped 36 and 48 °C below neighbours (5 Mar, 2 Apr).
+      <span class="k u2">Unsure:</span> <span class="u2">whether the cause is the sensor, its cable or the logger. Some sensors show 85.0 when they reset, but that is not confirmed here.</span></div>
+    <div class="find"><h3>S05: humidity and location</h3>
+      <span class="k">Seen:</span> 451 humidity readings above 100% (up to 105%) across 84 hours; a volunteer asked about “100 all week” on 10 Mar. The GPS position is 20.5 km from the station list.
+      <span class="k u2">Unsure:</span> <span class="u2">which of the two locations is right. The list could be wrong, or the GPS fix could be.</span></div>
+    <div class="find"><h3>S06: clock, restart and duplicates</h3>
+      <span class="k">Seen:</span> the log records a battery swap and restart on 24 Mar. During 10:10–16:00 that day, 36 timestamps repeat with different values. After that the logger clock runs about 6 hours behind GPS until the data ends. <span class="k">Main evidence:</span> GPS (21,599 s behind). <span class="k">Supporting:</span> sunlight peaks about 355 min early on 15 clear days. This is one fault: apply one shift of about +6 h, not two.
+      <span class="k u2">Unsure:</span> <span class="u2">the exact start. Flag times are the logger’s own (wrong) clock.</span></div>
+    <div class="find"><h3>S08: missing and repeated data</h3>
+      <span class="k">Seen:</span> 35.7 hours missing from 16 Mar 14:00 to 18 Mar 01:30 (log: data plan ran out). All of 5 Apr appears twice as identical rows (log: website showed the same day twice). Two humidity spikes (7 Mar, 18 Mar).
+      <span class="k u2">Unsure:</span> <span class="u2">the missing hours cannot be recovered from this data and should not be filled in.</span></div>
+  </div>
+</section>
+
+<div class="rel">
+<section>
+  <h2>Which data to use</h2>
+  <div class="box ex"><span class="pill ex">EXCLUDE</span> <b>14 flags.</b> S03 temperature (5 windows); S05 humidity 7–11 Mar; S02 humidity 8–9 Mar (least certain); S08 missing 16–18 Mar; S06 restart window 24 Mar; five short humidity spikes (S01, S06, S07, S08 twice).</div>
+  <div class="box co"><span class="pill co">CORRECT</span> <b>4 flags, none applied yet.</b> S06: shift timestamps by about +6 h, once. S08: keep one copy of 5 Apr. S05: settle the true location first; the checker suggests the GPS one, unverified.</div>
+  <div class="box ke"><span class="pill ke">KEEP</span> No flag is marked keep. Unflagged readings can go into the summary, but unflagged means “nothing found”, not “checked by hand”.</div>
+</section>
+
+<section>
+  <h2>Technician visit: S03 first</h2>
+  <div class="tech">
+    <p><b>Why S03:</b> its temperature faults recur across the whole period (5 Mar to 8 Apr), and a failing sensor cannot be fixed from a desk. S06’s clock was still about 6 hours off when the data ends, but it can be corrected in the analysis. S05’s humidity problem has not reappeared in the flags since 11 Mar. S03 is a judgement call, not a certainty.</p>
+    <b>Check in this order (one hour):</b>
+    <ol>
+      <li>Compare the logger’s temperature with a handheld thermometer in the shade. Is it stuck or off?</li>
+      <li>Inspect the sensor cable and plug for damage, water or corrosion.</li>
+      <li>Check the radiation shield is clear (log: webs brushed off 6 Mar).</li>
+      <li>If a spare sensor exists, swap it and watch whether the reading moves.</li>
+      <li>Write what was found and done in the maintenance notebook.</li>
+    </ol>
+  </div>
+</section>
+</div>
+
+<section>
+  <h2>Limitations</h2>
+  <p>These are automated flags: evidence to investigate, not proof of every fault. Some flagged spikes could be real weather, and the S02 humidity reading may have a natural cause. The checker’s limits were set from general reasoning and have not been tuned on this network, and it does not test wind or rain-gauge blockage. Please treat this page as a guide for decisions, not a final verdict.</p>
+</section>
+
+<div class="foot">Prepared from flags.csv (18 flags). Times are as recorded in the files. No repairs or corrections have been carried out.</div>
+</body>
+</html>
