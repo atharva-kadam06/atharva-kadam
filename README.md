@@ -1,6 +1,6 @@
-Name: [******]  
-Email: [*********]  
-Video: [*******]  
+*Name:* Atharva B. Kadam 
+*Email:* atharva0215@gmail.com
+Video:
 Run: `python src/checker.py data/raw`
 
 # Weather Station Data Quality Checker
