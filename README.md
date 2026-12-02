@@ -1,7 +1,9 @@
 *Name:* Atharva B. Kadam 
-*Email:* atharva0215@gmail.com
+| *Email:* atharva0215@gmail.com 
+| Run: `python src/checker.py data/raw`
+ 
 Video: https://drive.google.com/file/d/1jeRSbfvYx3p2YP98xBj7toB55nfTiK-x/view?usp=sharing
-Run: `python src/checker.py data/raw`
+
 
 # Weather Station Data Quality Checker
 
